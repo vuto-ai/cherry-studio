@@ -425,4 +425,79 @@ describe('structured command policy', () => {
     expect((await resolveInvocationCommands("sh >/dev/null <<'EOF'\necho ok\nEOF", 'bash')).complete).toBe(true)
     expect((await evaluate("sh -c 'echo ok' <<< 'rm file'", 'assistant')).effect).toBe('ask')
   })
+
+  it.each([
+    'python3 <<< "import os; os.remove(\'victim\')"',
+    'python3 - <<< "import os; os.remove(\'victim\')"',
+    'python3 - arg1 <<< "import os; os.remove(\'victim\')"',
+    'node <<< \'require("fs").unlinkSync("victim")\'',
+    "pwsh <<< 'Remove-Item -Recurse C:\\\\temp'",
+    "powershell <<< 'ri -Recurse C:\\\\temp'",
+    "pwsh -NoProfile -Command - <<< 'ri -Recurse C:\\\\temp'",
+    "sh -s arg1 <<< 'rm file'"
+  ])('inspects non-shell interpreter herestrings for destructive code: %s', async (command) => {
+    expect((await evaluate(command)).effect).toBe('ask')
+    expect((await evaluate(command, 'assistant')).effect).toBe('deny')
+  })
+
+  it.each([
+    "python3 <<< 'print(1)'",
+    "python3 - <<< 'print(1)'",
+    "node <<< 'console.log(1)'",
+    "pwsh <<< 'Write-Output 1'",
+    "pwsh -NoProfile -Command - <<< 'Write-Output 1'",
+    "ruby <<< 'puts 1'",
+    "perl <<< 'print 1'"
+  ])('flags inline-interpreter when non-shell interpreter reads a herestring: %s', async (command) => {
+    const decision = await evaluate(command)
+    expect(decision.effect).toBe('ask')
+    expect(decision.hits.map(({ ruleId }) => ruleId)).toContain('inline-interpreter')
+  })
+
+  it('extracts commands from PowerShell herestrings', async () => {
+    for (const command of [
+      "pwsh <<< 'ri -Recurse C:\\\\temp'",
+      "pwsh -NoProfile -Command - <<< 'ri -Recurse C:\\\\temp'"
+    ]) {
+      const invocation = await resolveInvocationCommands(command, 'bash')
+      expect(invocation.complete).toBe(true)
+      expect(invocation.commands.map(({ executable }) => executable)).toContain('remove-item')
+    }
+  })
+
+  it.each([
+    'python3 < script.py',
+    'node < app.js',
+    'pwsh < build.ps1',
+    'pwsh -NoProfile -Command - < build.ps1',
+    'printf \'import os\\nos.remove("victim")\\n\' | python3',
+    "echo 'console.log(1)' | node",
+    "echo 'Write-Output 1' | pwsh",
+    "echo 'Remove-Item file' | pwsh -NoProfile -Command -",
+    'python3 <<< "$CODE"',
+    'pwsh <<< "$CODE"'
+  ])('flags unresolved redirection or piped stdin on non-shell interpreters: %s', async (command) => {
+    expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(false)
+    expect((await evaluate(command)).effect).toBe('ask')
+  })
+
+  it.each([
+    'python3 script.py <<< \'import os; os.remove("victim")\'',
+    'python3 script.py < data.txt',
+    'cat data.json | python3 -m json.tool',
+    'node app.js < input.json',
+    'pwsh -File build.ps1 < data.txt',
+    'python3 --version | head -n 1',
+    'node -v | cat'
+  ])('keeps data stdin and downstream pipes on file or flag invocations complete: %s', async (command) => {
+    expect((await resolveInvocationCommands(command, 'bash')).complete).toBe(true)
+    expect((await evaluate(command, 'assistant')).effect).toBe('allow')
+  })
+
+  it.each([
+    'python3 -c "print(1)" <<< \'import os; os.remove("victim")\'',
+    "pwsh -Command 'Write-Output ok' <<< 'Remove-Item file'"
+  ])('does not treat stdin of -c or -Command script interpreters as code: %s', async (command) => {
+    expect((await evaluate(command, 'assistant')).effect).toBe('ask')
+  })
 })

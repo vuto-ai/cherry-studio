@@ -6,6 +6,8 @@ export interface ShellCommand {
   command: string
   /** Arguments after the command word; redirection targets are excluded. */
   args: string[]
+  /** Standard-input strings from here-string (`<<<`) redirections on this pipeline. */
+  stdin?: string[]
   /** Command substitutions found inside the command's words. */
   substitutions: string[]
 }
@@ -46,10 +48,13 @@ export function parseShellCommand(command: string, powershell = false): ParsedSh
     const stdin = parsed.redirections
       .filter((redirect) => redirect.pipeline === node.pipeline && redirect.operator === '<<<')
       .flatMap((redirect) => (redirect.target ? [redirect.target.value ?? redirect.target.raw] : []))
-    const resolved = resolveCommand([...node.words.map((word) => word.value ?? word.raw), ...stdin], powershell)
+    const resolved = resolveCommand(
+      node.words.map((word) => word.value ?? word.raw),
+      powershell
+    )
     if (!resolved) continue
     const commands = pipelines.get(node.pipeline) ?? []
-    commands.push({ ...resolved, substitutions: node.substitutions })
+    commands.push({ ...resolved, ...(stdin.length ? { stdin } : {}), substitutions: node.substitutions })
     pipelines.set(node.pipeline, commands)
   }
   return {

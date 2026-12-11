@@ -372,4 +372,29 @@ describe('detectBuiltinDestructiveCommand scripts', () => {
       )
     ).toBe('scripted permanent file deletion')
   })
+
+  it.each([
+    ['python3 <<< "import os; os.remove(\'victim\')"', 'scripted permanent file deletion'],
+    ['python3 - <<< "import os; os.remove(\'victim\')"', 'scripted permanent file deletion'],
+    ['python3 - arg1 <<< "import os; os.remove(\'victim\')"', 'scripted permanent file deletion'],
+    ['node <<< \'require("fs").unlinkSync("victim")\'', 'scripted permanent file deletion'],
+    ["pwsh <<< 'Remove-Item -Recurse C:\\\\temp'", 'permanent Windows file deletion'],
+    ["powershell <<< 'ri -Recurse C:\\\\temp'", 'permanent Windows file deletion'],
+    ["pwsh -NoProfile -Command - <<< 'ri -Recurse C:\\\\temp'", 'permanent Windows file deletion'],
+    ["pwsh -NoProfile -Command - <<'EOF'\nri -Recurse C:\\\\temp\nEOF", 'permanent Windows file deletion'],
+    ["sh -s arg1 <<< 'rm file'", 'permanent file deletion']
+  ])('inspects interpreter herestrings and PowerShell stdin scripts: %s', (command, reason) => {
+    expect(detectBuiltinDestructiveCommand(command)).toBe(reason)
+  })
+
+  it.each([
+    'python3 script.py <<< \'import os; os.remove("victim")\'',
+    'python3 -c "print(1)" <<< \'import os; os.remove("victim")\'',
+    "python3 -c'print(1)' <<< 'import os; os.remove(\"victim\")'",
+    'node --eval="console.log(1)" <<< \'require("fs").unlinkSync("victim")\'',
+    "pwsh -Command 'Write-Output ok' <<< 'Remove-Item file'",
+    'sh -c "echo ok" <<< "rm file"'
+  ])('does not treat data stdin on file or inline-code interpreters as executed code: %s', (command) => {
+    expect(detectBuiltinDestructiveCommand(command)).toBeUndefined()
+  })
 })
